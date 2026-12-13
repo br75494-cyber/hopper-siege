@@ -1,18 +1,18 @@
 // Hopper Siege online server: matchmaking + relays turns between two phones + trophy leaderboard
 const http=require('http');const {WebSocketServer}=require('ws');
-let pool=null;
+let pool=null;const mem=new Map(); // used when no database is connected
 if(process.env.DATABASE_URL){const {Pool}=require('pg');pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_URL.includes('render.com')?{rejectUnauthorized:false}:false});
   pool.query('CREATE TABLE IF NOT EXISTS players(id text PRIMARY KEY,name text,trophies int DEFAULT 0,wins int DEFAULT 0,online_wins int DEFAULT 0,updated timestamptz DEFAULT now())').catch(e=>console.error('db init',e.message));}
 const cors=res=>{res.setHeader('Access-Control-Allow-Origin','*');res.setHeader('Cache-Control','no-store');};
 let wss;
 const srv=http.createServer(async(req,res)=>{cors(res);
-  if(req.url.startsWith('/leaderboard')){let rows=[];if(pool){try{rows=(await pool.query('SELECT name,trophies,online_wins FROM players ORDER BY trophies DESC,updated ASC LIMIT 50')).rows;}catch(e){console.error(e.message);}}
+  if(req.url.startsWith('/leaderboard')){let rows=[...mem.values()].sort((a,b)=>b.trophies-a.trophies).slice(0,50);if(pool){try{rows=(await pool.query('SELECT name,trophies,online_wins FROM players ORDER BY trophies DESC,updated ASC LIMIT 50')).rows;}catch(e){console.error(e.message);}}
     res.setHeader('Content-Type','application/json');res.end(JSON.stringify({rows,online:wss?wss.clients.size:0}));return;}
   res.setHeader('Content-Type','text/plain');res.end('Hopper Siege server is running. Players online: '+(wss?wss.clients.size:0));});
 wss=new WebSocketServer({server:srv,maxPayload:256*1024});
 let waiting=null;
 const send=(ws,o)=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify(o));};
-async function save(ws,m){if(!pool||!ws.pid)return;try{await pool.query('INSERT INTO players(id,name,trophies,wins,online_wins) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO UPDATE SET name=$2,trophies=$3,wins=$4,online_wins=GREATEST(players.online_wins,$5),updated=now()',[ws.pid,ws.name||'Hopper',Math.max(0,m.trophies|0),Math.max(0,m.wins|0),Math.max(0,m.onlineWins|0)]);}catch(e){console.error('save',e.message);}}
+async function save(ws,m){if(!ws.pid)return;mem.set(ws.pid,{name:ws.name||'Hopper',trophies:Math.max(0,m.trophies|0),online_wins:Math.max((mem.get(ws.pid)||{}).online_wins||0,m.onlineWins|0)});if(!pool)return;try{await pool.query('INSERT INTO players(id,name,trophies,wins,online_wins) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO UPDATE SET name=$2,trophies=$3,wins=$4,online_wins=GREATEST(players.online_wins,$5),updated=now()',[ws.pid,ws.name||'Hopper',Math.max(0,m.trophies|0),Math.max(0,m.wins|0),Math.max(0,m.onlineWins|0)]);}catch(e){console.error('save',e.message);}}
 function unpair(ws,notify){const o=ws.opp;ws.opp=null;if(o){o.opp=null;if(notify)send(o,{t:'left'});}}
 wss.on('connection',ws=>{ws.isAlive=true;ws.on('pong',()=>{ws.isAlive=true;});
   ws.on('message',raw=>{let m;try{m=JSON.parse(raw);}catch(e){return;}if(!m||typeof m.t!=='string')return;
