@@ -8,7 +8,11 @@ let wss;
 const srv=http.createServer(async(req,res)=>{cors(res);
   if(req.url.startsWith('/leaderboard')){let rows=[...mem.values()].sort((a,b)=>b.trophies-a.trophies).slice(0,50);if(pool){try{rows=(await pool.query('SELECT name,trophies,online_wins FROM players ORDER BY trophies DESC,updated ASC LIMIT 50')).rows;}catch(e){console.error(e.message);}}
     res.setHeader('Content-Type','application/json');res.end(JSON.stringify({rows,online:wss?wss.clients.size:0}));return;}
-  res.setHeader('Content-Type','text/plain');res.end('Hopper Siege server is running. Players online: '+(wss?wss.clients.size:0));});
+  const path=require('path'),fs=require('fs'),u=req.url.split('?')[0];
+  const files={'/':['index.html','text/html; charset=utf-8'],'/index.html':['index.html','text/html; charset=utf-8'],'/android':['HopperSiege.apk','application/vnd.android.package-archive'],'/HopperSiege.apk':['HopperSiege.apk','application/vnd.android.package-archive']};
+  const f=files[u];if(f){const fp=path.join(__dirname,'public',f[0]);fs.readFile(fp,(err,buf)=>{if(err){res.statusCode=404;res.end('Not found');return;}res.setHeader('Content-Type',f[1]);if(f[0].endsWith('.apk'))res.setHeader('Content-Disposition','attachment; filename="HopperSiege.apk"');res.end(buf);});return;}
+  if(u==='/health'){res.setHeader('Content-Type','text/plain');res.end('Hopper Siege server is running. Players online: '+(wss?wss.clients.size:0));return;}
+  res.statusCode=404;res.end('Not found');});
 wss=new WebSocketServer({server:srv,maxPayload:256*1024});
 let waiting=null;
 const send=(ws,o)=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify(o));};
